@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>2-Minute Rest Timer</title>
+<style>
+  :root { --purple: #6d4aff; --bg: #121218; --card: #1c1c26; --text: #f0f0f5; --dim: #9a9ab0; --green: #3ecf8e; --red: #ff5a5a; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, Roboto, 'Segoe UI', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; padding: 24px;
+  }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: var(--dim); font-size: 13px; margin-bottom: 28px; }
+  .cycle {
+    width: 230px; height: 230px; border-radius: 50%;
+    background: conic-gradient(var(--purple) 0deg, var(--card) 0deg);
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 28px; position: relative;
+  }
+  .cycle::before {
+    content: ""; position: absolute; inset: 12px;
+    background: var(--card); border-radius: 50%;
+  }
+  .cycle-inner { position: relative; z-index: 1; }
+  .bigtime { font-size: 52px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  .cycleno { color: var(--dim); font-size: 14px; margin-top: 8px; }
+  .nextbeep { color: var(--purple); font-size: 14px; font-weight: 700; margin-top: 4px; min-height: 18px; }
+  button {
+    padding: 18px 60px; border: none; border-radius: 16px;
+    font-size: 20px; font-weight: 800; letter-spacing: .5px;
+    color: #fff; cursor: pointer;
+    transition: transform .1s;
+  }
+  button:active { transform: scale(.96); }
+  #startBtn { background: var(--green); color: #0b2b1e; }
+  #stopBtn { background: var(--red); display: none; }
+  .sounds { margin-top: 32px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .soundchip {
+    background: var(--card); border: 1px solid #2e2e3e; border-radius: 20px;
+    padding: 8px 14px; font-size: 12.5px; color: var(--dim); cursor: pointer;
+  }
+  .hint { color: var(--dim); font-size: 12px; margin-top: 22px; max-width: 320px; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<h1>⏱️ 2-Minute Rest Timer</h1>
+<div class="sub">Beeps at 30 · 60 · 90 · 120 s — then repeats until stopped</div>
+
+<div class="cycle" id="cycleRing">
+  <div class="cycle-inner">
+    <div class="bigtime" id="display">0:00</div>
+    <div class="cycleno" id="cycleNo">Cycle 1</div>
+    <div class="nextbeep" id="nextBeep">Tap start · keep screen on</div>
+  </div>
+</div>
+
+<button id="startBtn" onclick="start()">START</button>
+<button id="stopBtn" onclick="stop()">STOP</button>
+
+<div class="sounds">
+  <div class="soundchip" onclick="preview(0)">▶ 30 s sound</div>
+  <div class="soundchip" onclick="preview(1)">▶ 60 s sound</div>
+  <div class="soundchip" onclick="preview(2)">▶ 90 s sound</div>
+  <div class="soundchip" onclick="preview(3)">▶ 120 s sound</div>
+</div>
+
+<div class="hint">Sounds: 30 s = short low beep · 60 s = double beep · 90 s = triple beep · 120 s = rising chime (cycle complete). Leave this tab open and keep your screen awake while resting.</div>
+
+<script>
+const MARK_INTERVAL = 30;          // a beep every 30 seconds
+const CYCLE_MARKS = 4;             // 4 beeps = one 2-minute cycle
+const NOTES = [
+  "next beep: 30 s — short beep",
+  "next beep: 60 s — double beep",
+  "next beep: 90 s — triple beep",
+  "next beep: 120 s — chime"
+];
+
+let audioCtx = null;
+let running = false;
+let startTime = 0;
+let tickHandle = null;
+let lastMarkCount = -1;            // how many 30-s marks have passed, total
+
+function ctx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+
+// One gentle tone: freq (Hz), start delay (s), duration (s), volume
+function tone(freq, delay, dur, vol) {
+  const ac = ctx();
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  const t0 = ac.currentTime + delay;
+  osc.type = "sine";
+  osc.frequency.value = freq;
+  // Soft attack & release so beeps are audible but never harsh
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain); gain.connect(ac.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+}
+
+// The four distinct sounds
+function playMark(i) {
+  if (navigator.vibrate) navigator.vibrate(i === 3 ? [120, 80, 120] : 80);
+  if (i === 0) {            // 30 s — one short low beep
+    tone(660, 0, 0.18, 0.35);
+  } else if (i === 1) {     // 60 s — double beep, higher
+    tone(880, 0, 0.14, 0.35);
+    tone(880, 0.20, 0.14, 0.35);
+  } else if (i === 2) {     // 90 s — triple beep, higher still
+    tone(1046, 0, 0.12, 0.35);
+    tone(1046, 0.17, 0.12, 0.35);
+    tone(1046, 0.34, 0.12, 0.35);
+  } else {                  // 120 s — rising chime, cycle complete
+    tone(784, 0, 0.20, 0.38);
+    tone(1046, 0.22, 0.35, 0.38);
+  }
+}
+
+function preview(i) {
+  if (!running) playMark(i);   // audition a sound before your workout
+}
+
+function fmt(s) { return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0"); }
+
+function start() {
+  ctx();                      // unlock audio on the user gesture
+  running = true;
+  startTime = performance.now();
+  lastMarkCount = 0;           // mark 0 fires immediately as a start blip
+  tone(1320, 0, 0.12, 0.3);    // short confirmation blip
+  document.getElementById("startBtn").style.display = "none";
+  document.getElementById("stopBtn").style.display = "block";
+  tickHandle = setInterval(tick, 200);
+  tick();
+}
+
+function stop() {
+  running = false;
+  if (tickHandle) { clearInterval(tickHandle); tickHandle = null; }
+  document.getElementById("startBtn").style.display = "block";
+  document.getElementById("stopBtn").style.display = "none";
+  document.getElementById("display").textContent = "0:00";
+  document.getElementById("cycleNo").textContent = "Cycle 1";
+  document.getElementById("nextBeep").textContent = "Stopped";
+  ring(0);
+}
+
+function tick() {
+  const elapsed = (performance.now() - startTime) / 1000;
+
+  // How many 30-s marks have passed since start (total, keeps growing)
+  const markCount = Math.floor(elapsed / MARK_INTERVAL);
+
+  // If we crossed one or more marks since the last tick, fire the newest one.
+  // markCount is total marks, so (markCount - 1) % 4 maps 1→30 s, 2→60 s, ...
+  if (markCount > lastMarkCount && elapsed > 0.3) {
+    playMark((markCount - 1) % CYCLE_MARKS);
+  }
+  lastMarkCount = markCount;
+
+  const inCycle = elapsed % (MARK_INTERVAL * CYCLE_MARKS);   // 0–120 s
+  const cycleIdx = Math.floor(elapsed / (MARK_INTERVAL * CYCLE_MARKS));
+
+  document.getElementById("display").textContent = fmt(inCycle);
+  document.getElementById("cycleNo").textContent = "Cycle " + (cycleIdx + 1);
+
+  let nextIdx = Math.floor(inCycle / MARK_INTERVAL) % CYCLE_MARKS;
+  document.getElementById("nextBeep").textContent = NOTES[nextIdx];
+  ring(inCycle / (MARK_INTERVAL * CYCLE_MARKS));
+}
+
+function ring(frac) {
+  document.getElementById("cycleRing").style.background =
+    "conic-gradient(#6d4aff " + (frac * 360) + "deg, #1c1c26 0deg)";
+}
+</script>
+</body>
+</html>
